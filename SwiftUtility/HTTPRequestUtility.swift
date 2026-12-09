@@ -283,3 +283,56 @@ public extension String {
         return HTTPRequestUtility.Response(UnsupportedTypeError(), responseString: responseString, responseHeaders: responseHeaders)
     }
 }
+
+public extension String {
+    /// 이 주소의 웹소켓에 연결해 `message` 를 보내고, 처음 받은 메시지를 돌려준 뒤 연결을 닫는다.
+    /// 실시간 정보를 웹소켓으로만 주는 사이트에서 한 번 조회할 때 쓴다 (예: 강원 공통 BIS 의 노선 버스 위치).
+    /// `timeout` 안에 메시지가 오지 않으면 `WebSocketTimeoutError`. 동기 함수라 메인 스레드에서 부르지 않는다.
+    func requestFirstWebSocketMessage(_ message: String, timeout: TimeInterval = 10) -> Result<String, Error> {
+        guard let url = URL(string: self) else {
+            return .failure(MalformedURLError())
+        }
+
+        let task = URLSession.shared.webSocketTask(with: url)
+        let semaphore = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var result: Result<String, Error>?
+
+        func finish(_ value: Result<String, Error>) {
+            lock.lock()
+            if result == nil {
+                result = value
+                semaphore.signal()
+            }
+            lock.unlock()
+        }
+
+        task.resume()
+        task.send(.string(message)) { error in
+            if let error = error {
+                finish(.failure(error))
+            }
+        }
+        task.receive { received in
+            switch received {
+            case .success(.string(let text)):
+                finish(.success(text))
+            case .success(.data(let data)):
+                finish(.success(String(decoding: data, as: UTF8.self)))
+            case .success:
+                finish(.failure(UnsupportedTypeError()))
+            case .failure(let error):
+                finish(.failure(error))
+            }
+        }
+
+        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
+            finish(.failure(WebSocketTimeoutError()))
+        }
+        task.cancel(with: .goingAway, reason: nil)
+
+        lock.lock()
+        defer { lock.unlock() }
+        return result ?? .failure(WebSocketTimeoutError())
+    }
+}

@@ -39,3 +39,7 @@ public class DocumentError: NSError {
 }
 
 public func UnsupportedTypeError() -> Error { NSError() }
+
+public func WebSocketTimeoutError() -> Error {
+    NSError(domain: SwiftUtilityErrorDomain, code: 0, userInfo: [NSLocalizedDescriptionKey: "WebSocketTimeoutError"])
+}
